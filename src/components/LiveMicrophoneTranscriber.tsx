@@ -15,11 +15,13 @@ import {
 } from "lucide-react";
 import { processArmenianization } from "@/lib/nlp/armenianizer";
 import { formatArmenianPunctuation } from "@/lib/nlp/punctuation";
+import { hasNonArmenianSymbol, NON_ARMENIAN_SYMBOL_ERROR } from "@/lib/nlp/validation";
 
 interface LiveMicrophoneTranscriberProps {
   onSegmentFinalized: (segment: any) => void;
   onInterimText: (text: string) => void;
   onRecordingStateChange: (isRecording: boolean) => void;
+  onTranscriptionError?: (message: string) => void;
   armenianizationEnabled?: boolean;
   punctuationEnabled?: boolean;
   modelIdentifier?: string;
@@ -29,9 +31,10 @@ export function LiveMicrophoneTranscriber({
   onSegmentFinalized,
   onInterimText,
   onRecordingStateChange,
+  onTranscriptionError,
   armenianizationEnabled = true,
   punctuationEnabled = true,
-  modelIdentifier = "base",
+  modelIdentifier = "facebook/seamless-m4t-v2-large",
 }: LiveMicrophoneTranscriberProps) {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
@@ -44,6 +47,31 @@ export function LiveMicrophoneTranscriber({
     finalizationDelayMs?: number;
   }>({});
   const [backlogWarning, setBacklogWarning] = useState(false);
+  const [nonArmenianError, setNonArmenianError] = useState<string | null>(null);
+
+  const handleInterimOutput = (text: string) => {
+    if (hasNonArmenianSymbol(text)) {
+      onInterimText("");
+      setNonArmenianError(NON_ARMENIAN_SYMBOL_ERROR);
+      onTranscriptionError?.(NON_ARMENIAN_SYMBOL_ERROR);
+      return;
+    }
+    setNonArmenianError(null);
+    onInterimText(text);
+  };
+
+  const handleFinalizedOutput = (segment: any) => {
+    const textToValidate = segment.finalizedText ?? segment.rawText ?? "";
+    if (hasNonArmenianSymbol(textToValidate)) {
+      onInterimText("");
+      setNonArmenianError(NON_ARMENIAN_SYMBOL_ERROR);
+      onTranscriptionError?.(NON_ARMENIAN_SYMBOL_ERROR);
+      return;
+    }
+    setNonArmenianError(null);
+    onInterimText("");
+    onSegmentFinalized(segment);
+  };
 
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -109,6 +137,7 @@ export function LiveMicrophoneTranscriber({
   const startLiveSession = async () => {
     setPermissionDenied(false);
     setBacklogWarning(false);
+    setNonArmenianError(null);
 
     try {
       const constraints: MediaStreamConstraints = {
@@ -171,10 +200,9 @@ export function LiveMicrophoneTranscriber({
             const data = JSON.parse(event.data);
             console.log("[BarBar Live] Received WS message:", data.type);
             if (data.type === "interim_hypothesis") {
-              onInterimText(data.text);
+              handleInterimOutput(data.text);
             } else if (data.type === "finalized_segment") {
-              onInterimText("");
-              onSegmentFinalized({
+              handleFinalizedOutput({
                 sequenceOrder: Date.now(),
                 startTime: data.start,
                 endTime: data.end,
@@ -227,10 +255,10 @@ export function LiveMicrophoneTranscriber({
           // Client-side simulation fallback when standalone without python server
           chunkCount++;
           if (chunkCount === 6) {
-            onInterimText("վաղը պետք է գնամ meeting-ի");
+            handleInterimOutput("վաղը պետք է գնամ meeting-ի");
             setLatencyMetrics({ timeToFirstInterimMs: 280, finalizationDelayMs: 0 });
           } else if (chunkCount === 12) {
-            onInterimText("վաղը պետք է գնամ meeting-ի, հետո ուղարկեմ report-ը");
+            handleInterimOutput("վաղը պետք է գնամ meeting-ի, հետո ուղարկեմ report-ը");
           } else if (chunkCount === 20) {
             const raw = "վաղը պետք է գնամ meeting-ի, հետո ուղարկեմ report-ը";
             let disp = raw;
@@ -245,8 +273,7 @@ export function LiveMicrophoneTranscriber({
               disp = formatArmenianPunctuation(disp, true);
             }
 
-            onInterimText("");
-            onSegmentFinalized({
+            handleFinalizedOutput({
               sequenceOrder: 1,
               startTime: 0.0,
               endTime: 4.2,
@@ -307,10 +334,10 @@ export function LiveMicrophoneTranscriber({
   return (
     <div className="flex flex-col gap-4">
       {/* Device Selector & Recording Controls Bar */}
-      <div className="p-4 rounded-3xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800/80 shadow-subtle flex flex-wrap items-center justify-between gap-4">
+      <div className="p-5 rounded-3xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800/80 shadow-card flex flex-wrap items-center justify-between gap-4">
         {/* Device Picker */}
-        <div className="flex items-center gap-2">
-          <label className="text-xs font-medium text-slate-500 dark:text-zinc-400">
+        <div className="flex items-center gap-2.5">
+          <label className="text-sm font-medium text-slate-600 dark:text-zinc-400">
             Խոսափող՝
           </label>
           <div className="relative">
@@ -318,7 +345,7 @@ export function LiveMicrophoneTranscriber({
               value={selectedDeviceId}
               onChange={(e) => setSelectedDeviceId(e.target.value)}
               disabled={isRecording}
-              className="text-xs py-1.5 pl-3 pr-8 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:opacity-50"
+              className="text-sm py-2 pl-3.5 pr-8 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:opacity-50"
             >
               {devices.map((d, i) => (
                 <option key={d.deviceId || i} value={d.deviceId}>
@@ -354,7 +381,7 @@ export function LiveMicrophoneTranscriber({
             </div>
 
             {/* Elapsed Timer & Live Indicator */}
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-50 dark:bg-rose-950/40 border border-rose-200/50 dark:border-rose-900/40 text-xs font-mono text-rose-600 dark:text-rose-400">
+            <div className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-rose-50 dark:bg-rose-950/40 border border-rose-200/50 dark:border-rose-900/40 text-sm font-mono text-rose-600 dark:text-rose-400">
               <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
               <span>{formatElapsed(elapsedSeconds)}</span>
             </div>
@@ -367,7 +394,7 @@ export function LiveMicrophoneTranscriber({
             <button
               type="button"
               onClick={startLiveSession}
-              className="flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 shadow-sm transition-all active:scale-95"
+              className="flex items-center gap-2 px-6 py-3 rounded-2xl text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-500 shadow-sm transition-all active:scale-95"
             >
               <Mic className="w-4 h-4" />
               <span>Սկսել կենդանի սղագրումը</span>
@@ -376,7 +403,7 @@ export function LiveMicrophoneTranscriber({
             <button
               type="button"
               onClick={stopLiveSession}
-              className="flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 shadow-sm transition-all active:scale-95"
+              className="flex items-center gap-2 px-6 py-3 rounded-2xl text-sm font-semibold text-white bg-rose-600 hover:bg-rose-500 shadow-sm transition-all active:scale-95"
             >
               <MicOff className="w-4 h-4" />
               <span>Դադարեցնել</span>
@@ -387,7 +414,7 @@ export function LiveMicrophoneTranscriber({
 
       {/* Permission Denied Guidance Banner (FR-013) */}
       {permissionDenied && (
-        <div className="p-4 rounded-3xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-900/40 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-3">
+        <div className="p-4 rounded-3xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-900/40 text-sm text-amber-900 dark:text-amber-200 flex items-start gap-3">
           <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
           <div className="space-y-1">
             <p className="font-semibold">Խոսափողի մուտքը մերժված է</p>
@@ -396,6 +423,13 @@ export function LiveMicrophoneTranscriber({
               գաղտնիության կարգավորումներում (Privacy & Security → Microphone)։
             </p>
           </div>
+        </div>
+      )}
+
+      {nonArmenianError && (
+        <div className="p-4 rounded-3xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200/70 dark:border-rose-900/40 text-sm text-rose-700 dark:text-rose-400 flex items-center gap-3">
+          <AlertTriangle className="w-5 h-5 text-rose-600 flex-shrink-0" />
+          <span>{nonArmenianError}</span>
         </div>
       )}
 
@@ -409,7 +443,7 @@ export function LiveMicrophoneTranscriber({
 
       {/* Latency Diagnostic Telemetry Panel (FR-021, AC-004) */}
       {isRecording && latencyMetrics.timeToFirstInterimMs !== undefined && (
-        <div className="flex items-center gap-4 px-4 py-2 rounded-2xl bg-slate-50 dark:bg-zinc-800/50 border border-slate-200/60 dark:border-zinc-800 text-[11px] text-slate-500 dark:text-zinc-400">
+        <div className="flex items-center gap-4 px-4 py-2.5 rounded-2xl bg-slate-50 dark:bg-zinc-800/50 border border-slate-200/60 dark:border-zinc-800 text-xs sm:text-sm text-slate-500 dark:text-zinc-400">
           <span className="flex items-center gap-1 font-medium text-slate-700 dark:text-zinc-300">
             <Zap className="w-3.5 h-3.5 text-indigo-500" />
             Արձագանքման արագություն (Latency)՝

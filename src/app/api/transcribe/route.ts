@@ -7,6 +7,7 @@ import {
 } from "@/lib/db/models";
 import { processArmenianization } from "@/lib/nlp/armenianizer";
 import { formatArmenianPunctuation } from "@/lib/nlp/punctuation";
+import { hasNonArmenianSymbol, NON_ARMENIAN_SYMBOL_ERROR } from "@/lib/nlp/validation";
 import { seedDatabaseIfEmpty } from "@/lib/db/seed";
 import { getSessionFromRequest } from "@/lib/auth/session";
 
@@ -21,7 +22,7 @@ export async function POST(req: NextRequest) {
     const armenianizationEnabled = formData.get("armenianization") !== "false";
     const punctuationEnabled = formData.get("punctuation") !== "false";
     const modelIdentifier =
-      (formData.get("modelId") as string) || "base";
+      (formData.get("modelId") as string) || "facebook/seamless-m4t-v2-large";
 
     if (!file) {
       return NextResponse.json({ success: false, error: "Ֆայլը ընտրված չէ:" }, { status: 400 });
@@ -48,7 +49,7 @@ export async function POST(req: NextRequest) {
 
       console.log(`[BarBar ASR API] Connecting to Python backend at ${pythonBackendUrl}/api/v1/transcribe ...`);
       const controller = new AbortController();
-      // Generous timeout for Whisper inference (180 seconds)
+      // Generous timeout for SeamlessM4T v2 inference (180 seconds)
       const timeoutId = setTimeout(() => controller.abort(), 180000);
 
       const res = await fetch(`${pythonBackendUrl}/api/v1/transcribe`, {
@@ -116,6 +117,16 @@ export async function POST(req: NextRequest) {
 
         currentTime = endTime + 0.4;
       });
+    }
+
+    const invalidSegment = segmentsData.find((seg) =>
+      hasNonArmenianSymbol(seg.finalizedText ?? seg.rawText ?? "")
+    );
+    if (invalidSegment) {
+      return NextResponse.json(
+        { success: false, error: NON_ARMENIAN_SYMBOL_ERROR },
+        { status: 422 }
+      );
     }
 
     // Persist session to PostgreSQL / SQLite database
