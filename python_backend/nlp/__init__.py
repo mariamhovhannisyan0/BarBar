@@ -1,11 +1,7 @@
-from .armenianizer import (
-    ContextualArmenianizer,
-    DEFAULT_GLOSSARY,
-    DEFAULT_SPECIAL_TERMS,
-    DEFAULT_PROTECTED_TERMS,
-)
+from .armenianizer import ContextualArmenianizer
 from .punctuation import ArmenianPunctuationEngine, capitalize_armenian_sentences
 from .morphology import split_stem_suffix, inflect_armenian_lemma
+from .llm_postprocessor import LLMPostProcessor
 
 __all__ = [
     "ContextualArmenianizer",
@@ -13,7 +9,5 @@ __all__ = [
     "capitalize_armenian_sentences",
     "split_stem_suffix",
     "inflect_armenian_lemma",
-    "DEFAULT_GLOSSARY",
-    "DEFAULT_SPECIAL_TERMS",
-    "DEFAULT_PROTECTED_TERMS",
+    "LLMPostProcessor",
 ]
